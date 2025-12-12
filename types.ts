@@ -46,8 +46,10 @@ export interface BlogState {
   body: string; // HTML
   tags: string[];
   featuredImage: string | null;
-  status: 'DRAFT' | 'PUBLISHED';
+  status: 'DRAFT' | 'PUBLISHED' | 'SCHEDULED';
   publishedAt: string | null;
+  scheduledPublishAt?: string | null;
+  timezone?: string;
   seoFields: SEOFields;
 }
 
@@ -71,9 +73,9 @@ export interface AuditLogEntry {
 
 export interface PublishPayload {
   blog: BlogState;
-  seoAudit: SEOAuditResult;
-  images: ImageMeta[];
-  auditLog: AuditLogEntry;
+  seoAudit?: SEOAuditResult;
+  images?: ImageMeta[];
+  auditLog?: AuditLogEntry;
 }
 
 // Google Search Console Types
