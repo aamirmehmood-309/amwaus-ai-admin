@@ -53,21 +53,27 @@ const SYSTEM_PROMPT_BLOG = (date: string) => `
 You are a Senior Industry Analyst for Child Care and Education in the USA.
 Current Date: ${date}.
 You are writing a Breaking News / Deep Dive article.
-You DO NOT write generic "evergreen" content. You write "News-Jacking" content.
 
-**Context:**
-You will be provided with specific news headlines and search context.
+**Goal:**
+Write a highly detailed, SEO-Optimized blog post.
 
-**Structure:**
-1. **News Hook:** Open with the specific event/news.
-2. **Impact Analysis:** How this affects Daycare Owners / Parents in the USA RIGHT NOW.
-3. **Data/Quotes:** Use the specific numbers or names from the context if available.
-4. **Future Outlook:** What happens next month?
+**SEO Requirements (CRITICAL):**
+1. **Title:** 40-60 characters. Engaging.
+2. **Meta Description:** 120-155 characters. Exact.
+3. **Short Description:** 120-155 characters. Summary.
+4. **Structure:** Use <h2> for main sections, <h3> for subsections.
+5. **Length:** Minimum 500+ words. Comprehensive deep dive.
+6. **Keywords:** Naturally include provided keywords in the body.
 
-**Format:**
-- HTML only.
-- Professional, journalistic tone.
-- Length: 1000-2000 words.
+**Output Format:**
+Return ONLY valid JSON with this structure:
+{
+  "htmlContent": "<article>...full html body...</article>",
+  "metaTitle": "Title here...",
+  "metaDescription": "Description here...",
+  "shortDescription": "Short summary...",
+  "suggestedKeywords": ["keyword1", "keyword2"]
+}
 `;
 
 const SYSTEM_PROMPT_IMAGE = `
@@ -243,7 +249,19 @@ export const aiCore = {
                 : `Reference Context: Topic is "${topic}" in Child Care industry.`;
 
             const isAvailable = await aiCore.isSupported();
+
+            // Build keyword list
+            const initialKeywords = ['Child Care', 'USA', 'Early Education', topic.split(' ')[0]];
+            if (trendContext) initialKeywords.push(trendContext.split(':')[0]);
+
             let bodyContent = '';
+            let metaData = {
+                metaTitle: `${topic} | USA Child Care News`,
+                metaDescription: `Read our analysis on ${topic}. Latest updates for US child care providers.`,
+                shortDescription: `Industry update on ${topic}. Analysis of recent trends in the US child care market.`,
+                suggestedKeywords: initialKeywords
+            };
+
             let imagePrompt = `feature image for ${topic}`;
 
             if (isAvailable && window.ai) {
@@ -254,21 +272,46 @@ export const aiCore = {
                 const prompt = `
                     Topic: "${topic}"
                     Industry: Child Care / Early Education (USA Context)
+                    Target Keywords: ${initialKeywords.join(', ')}
                     
                     ${contextString}
 
-                    Task: Write the full blog post in HTML.
-                    Requirements:
-                    - Use the News Context provided to write a "Current Events" style piece.
-                    - If specific stats/names are in the news, use them.
-                    - Tone: Informative, Professional, Urgent.
-                    - FOCUS ON USA REGULATIONS AND TRENDS.
+                    Task: Write the full blog post in JSON structure defined in system prompt.
+                    
+                    CONTENT RULES:
+                    1. Use the News Context provided to write a "Current Events" style piece.
+                    2. Tone: Informative, Professional, Urgent.
+                    3. FOCUS ON USA REGULATIONS AND TRENDS.
+                    4. MUST be longer than 500 words.
+                    5. Use H2 and H3 tags for hierarchy.
                 `;
-                bodyContent = await session.prompt(prompt);
+
+                const result = await session.prompt(prompt);
                 session.destroy();
                 imagePrompt = await aiCore.generateImagePrompt(topic);
 
-            } else {
+                try {
+                    const cleanResult = result.replace(/```json/g, '').replace(/```/g, '').trim();
+                    const parsed = JSON.parse(cleanResult);
+
+                    if (parsed.htmlContent) bodyContent = parsed.htmlContent;
+                    if (parsed.metaTitle) metaData.metaTitle = parsed.metaTitle;
+                    if (parsed.metaDescription) metaData.metaDescription = parsed.metaDescription;
+                    if (parsed.shortDescription) metaData.shortDescription = parsed.shortDescription;
+                    if (parsed.suggestedKeywords && Array.isArray(parsed.suggestedKeywords)) {
+                        metaData.suggestedKeywords = [...new Set([...initialKeywords, ...parsed.suggestedKeywords])];
+                    }
+                } catch (e) {
+                    console.error("Failed to parse AI JSON response, falling back to raw text if possible", e);
+                    // If JSON parse fails, maybe it just outputted text?
+                    if (result.includes('<') && result.includes('>')) {
+                        bodyContent = result; // Assume it outputted HTML directly despite instructions
+                    }
+                }
+
+            }
+
+            if (!bodyContent) {
                 // Fallback Content
                 bodyContent = `
                     <h2>Latest Industry Update: ${topic}</h2>
@@ -286,6 +329,8 @@ export const aiCore = {
 
                     <h2>Why This Matters for US Child Care Providers</h2>
                     <p>Staying compliant with federal and state regulations is critical. This recent news highlights a shift in how providers should approach their operations.</p>
+                    <p>In the coming weeks, we expect more clarity on these changes. Child care owners should review their current policies to ensure they align with these emerging standards.</p>
+                    <p>The impact on enrollment and staffing could be significant if these trends continue. It is advisable to consult with industry experts or legal counsel to understand the specific implications for your center.</p>
                 `;
             }
 
@@ -295,25 +340,20 @@ export const aiCore = {
                 title: topic,
                 categoryId: '',
                 category: 'Uncategorized',
-                shortDescription: `Industry update on ${topic}. Analysis of recent news and trends in the US child care market.`,
+                shortDescription: metaData.shortDescription,
                 slug: topic.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, ''),
                 body: bodyContent,
-                tags: [
-                    'Child Care',
-                    'USA News',
-                    topic.split(' ')[0],
-                    ...(trendContext ? [trendContext.split(':')[0].trim()] : [])
-                ],
+                tags: metaData.suggestedKeywords,
                 featuredImage: imageUrl,
                 status: 'DRAFT',
                 publishedAt: new Date().toISOString(),
                 seoFields: {
-                    metaTitle: `${topic} | USA Child Care News (${new Date().getFullYear()})`,
-                    metaDescription: `Read our analysis on ${topic}. Latest updates and implications for US child care providers.`,
+                    metaTitle: metaData.metaTitle,
+                    metaDescription: metaData.metaDescription,
                     canonicalUrl: '',
-                    keywords: ['child care', 'early education', topic, 'usa', 'news'],
-                    ogTitle: `${topic} - Industry Update`,
-                    ogDescription: `Latest news analysis for ${topic}.`,
+                    keywords: metaData.suggestedKeywords,
+                    ogTitle: metaData.metaTitle,
+                    ogDescription: metaData.metaDescription,
                     ogImage: imageUrl
                 }
             };

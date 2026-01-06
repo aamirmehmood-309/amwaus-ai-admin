@@ -10,6 +10,7 @@ import Youtube from '@tiptap/extension-youtube';
 import { Bold, Italic, Underline as UnderlineIcon, List, ListOrdered, Quote, Image as ImageIcon, Link as LinkIcon, Code, AlignLeft, AlignCenter, AlignRight, Type } from 'lucide-react';
 import { Button } from './ui/MaterialComponents';
 import { processImage } from '../utils/imageHandler';
+import { api } from '../services/api';
 
 interface RichEditorProps {
   content: string;
@@ -54,6 +55,7 @@ export const RichEditor: React.FC<RichEditorProps> = ({ content, onChange, onIma
         class: 'prose prose-slate max-w-none focus:outline-none min-h-[300px]',
       },
     },
+    immediatelyRender: false,
   });
 
   // Sync content updates from parent (e.g. on load)
@@ -98,9 +100,9 @@ export const RichEditor: React.FC<RichEditorProps> = ({ content, onChange, onIma
         <ToolbarButton onClick={() => editor.chain().focus().toggleBold().run()} isActive={editor.isActive('bold')} icon={Bold} title="Bold" />
         <ToolbarButton onClick={() => editor.chain().focus().toggleItalic().run()} isActive={editor.isActive('italic')} icon={Italic} title="Italic" />
         <ToolbarButton onClick={() => editor.chain().focus().toggleUnderline().run()} isActive={editor.isActive('underline')} icon={UnderlineIcon} title="Underline" />
-        
+
         <div className="w-px h-6 bg-slate-300 mx-2" />
-        
+
         <ToolbarButton onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()} isActive={editor.isActive('heading', { level: 2 })} icon={Type} title="H2" />
         <ToolbarButton onClick={() => editor.chain().focus().setTextAlign('left').run()} isActive={editor.isActive({ textAlign: 'left' })} icon={AlignLeft} title="Left" />
         <ToolbarButton onClick={() => editor.chain().focus().setTextAlign('center').run()} isActive={editor.isActive({ textAlign: 'center' })} icon={AlignCenter} title="Center" />
@@ -123,19 +125,19 @@ export const RichEditor: React.FC<RichEditorProps> = ({ content, onChange, onIma
         >
           <ImageIcon size={18} />
         </button>
-        <input 
-          type="file" 
-          ref={fileInputRef} 
-          className="hidden" 
-          accept="image/*" 
-          onChange={handleImageUpload} 
+        <input
+          type="file"
+          ref={fileInputRef}
+          className="hidden"
+          accept="image/*"
+          onChange={handleImageUpload}
         />
 
         <div className="flex-1" />
-        <Button 
-          type="button" 
-          variant="ghost" 
-          size="sm" 
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
           onClick={() => setIsCodeView(!isCodeView)}
           className="ml-auto font-mono text-xs"
         >

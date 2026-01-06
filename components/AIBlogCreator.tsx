@@ -6,8 +6,10 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { CheckCircle, XCircle, TrendingUp, Globe, Search, Newspaper, Zap, AlertTriangle } from 'lucide-react';
 import { clsx } from 'clsx';
 import { BlogEditor } from './BlogEditor';
+import { useFilter } from '../context/FilterContext';
 
 export const AIBlogCreator: React.FC = () => {
+    const { categoryType } = useFilter();
     const [step, setStep] = useState<1 | 2 | 3>(1);
     const [niche, setNiche] = useState('');
     const [topics, setTopics] = useState<{ title: string; summary: string; trendSource?: string; trendingReason?: string }[]>([]);
@@ -46,7 +48,9 @@ export const AIBlogCreator: React.FC = () => {
         setLoading(true);
         try {
             // Ensure we pass the niche if it's set, otherwise default
-            const blog = await aiCore.generateBlog(niche || "Child Care", topic, trendContext);
+            const blog = await aiCore.generateBlog(niche || (categoryType === '2' ? "Employee Kare" : "Child Care"), topic, trendContext);
+            // Pre-fill the categoryType based on current filter
+            blog.categoryType = categoryType === 'all' ? '1' : categoryType;
             setGeneratedBlog(blog);
             setStep(3);
         } catch (e) {

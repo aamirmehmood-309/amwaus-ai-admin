@@ -6,9 +6,11 @@ import { calculateSEOScore } from '../utils/seoAudit';
 import { RichEditor } from './RichEditor';
 import { SEOCard } from './SEOCard';
 import { Button, Input, Card, Label } from './ui/MaterialComponents';
-import { api } from '../services/api';
+import { api, getFullImageUrl } from '../services/api';
 import { clsx } from 'clsx';
 import { Modal, Select } from './ui/MaterialComponents';
+import { zonedTimeToUtc } from 'date-fns-tz';
+import { useFilter } from '../context/FilterContext';
 
 const INITIAL_STATE: BlogState = {
   title: '',
@@ -39,7 +41,17 @@ interface BlogEditorProps {
 }
 
 export const BlogEditor: React.FC<BlogEditorProps> = ({ initialData, onBack, onSaveSuccess }) => {
-  const [blog, setBlog] = useState<BlogState>(initialData || INITIAL_STATE);
+  const { categoryType } = useFilter();
+  const [blog, setBlog] = useState<BlogState>(() => {
+    if (initialData) return initialData;
+    const newState = { ...INITIAL_STATE };
+    if (categoryType !== 'all') {
+      newState.categoryType = categoryType;
+    } else {
+      newState.categoryType = '1'; // Default total fallback
+    }
+    return newState;
+  });
   const [categories, setCategories] = useState<Category[]>([]);
   const [seoAudit, setSeoAudit] = useState<SEOAuditResult | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -55,7 +67,7 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ initialData, onBack, onS
   const [scheduleData, setScheduleData] = useState<{ date: string; time: string; timezone: string }>({
     date: new Date().toISOString().split('T')[0],
     time: '12:00',
-    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone
+    timezone: 'America/Chicago'
   });
 
   // Load Categories for Dropdown
@@ -64,9 +76,12 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ initialData, onBack, onS
       try {
         const cats = await api.getAllCategories();
         setCategories(cats);
-        // Set default categoryId if not present but categories exist
+        // Set default categoryId if not present
         if (!blog.categoryId && cats.length > 0) {
-          setBlog(prev => ({ ...prev, categoryId: cats[0].id, category: cats[0].name }));
+          // Try to find a category that matches the current global filter
+          const matchingCat = cats.find(c => c.type === (categoryType === 'all' ? '1' : categoryType));
+          const defaultCat = matchingCat || cats[0];
+          setBlog(prev => ({ ...prev, categoryId: defaultCat.id, category: defaultCat.name }));
         }
       } catch (e) {
         console.error("Failed to load categories", e);
@@ -146,21 +161,19 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ initialData, onBack, onS
 
   const validateBlog = (blogData: BlogState): string | null => {
     const errors: string[] = [];
-    if (!blogData.title) errors.push("Title is required!");
-    if (!blogData.shortDescription) errors.push("Short description is required!");
-    if (!blogData.seoFields.metaTitle) errors.push("Meta title is required!");
-    if (!blogData.seoFields.metaDescription) errors.push("Meta description is required!");
-    if (!blogData.body || blogData.body === '<p></p>') errors.push("Content is required!");
-    if (!blogData.featuredImage) errors.push("Blog image is required!");
-    if (!blogData.slug) errors.push("The slug field is required.");
-    if (blogData.seoFields.metaDescription && blogData.seoFields.metaDescription.length < 5) errors.push("The meta description field must be at least 5 characters.");
-    if (blogData.slug && blogData.slug.length < 5) errors.push("The slug field must be at least 5 characters.");
-
-    // Assuming categoryId is mandatory based on validation object "category_id"
-    if (!blogData.categoryId) errors.push("The category id field is required.");
+    if (!blogData.title) errors.push("Main Title is required!");
+    if (!blogData.shortDescription) errors.push("Content Short description is required!");
+    if (!blogData.seoFields.metaTitle) errors.push("SEO Meta Title is required!");
+    if (!blogData.seoFields.metaDescription) errors.push("SEO Meta Description is required!");
+    if (blogData.seoFields.metaDescription && blogData.seoFields.metaDescription.length < 50) errors.push("Meta description is too short (aim for 120-160 chars).");
+    if (!blogData.body || blogData.body === '<p></p>') errors.push("Blog content is required!");
+    if (!blogData.featuredImage) errors.push("A Featured Blog image is required!");
+    if (!blogData.slug) errors.push("The URL slug is required.");
+    if (blogData.slug && blogData.slug.length < 5) errors.push("The slug must be at least 5 characters.");
+    if (!blogData.categoryId) errors.push("Please select a category.");
 
     if (errors.length > 0) {
-      return errors[0]; // Return first error
+      return errors[0];
     }
     return null;
   };
@@ -215,10 +228,22 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ initialData, onBack, onS
       return;
     }
 
-    // Combine date/time and timezone
-    const scheduledDateTime = new Date(`${scheduleData.date}T${scheduleData.time}`);
+    // Combine date/time string
+    const dateTimeString = `${scheduleData.date}T${scheduleData.time}`;
+    // Convert to UTC Date object based on selected timezone
+    let scheduledDateTime: Date;
+    try {
+      scheduledDateTime = zonedTimeToUtc(dateTimeString, scheduleData.timezone);
+    } catch (e) {
+      console.error("Timezone conversion error", e);
+      // Fallback to local time if timezone invalid (unlikely with select)
+      scheduledDateTime = new Date(dateTimeString);
+    }
 
     // Simple validation: must be future
+    // verification: we compare the specific scheduled time in its zone vs "now"
+    // Ideally we assume "now" is user's current time.
+    // If user is in NY and schedules for NY 5 mins from now, it is future.
     if (scheduledDateTime < new Date()) {
       setNotification({ type: 'error', msg: 'Scheduled time must be in the future' });
       return;
@@ -232,7 +257,7 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ initialData, onBack, onS
       blog: {
         ...blog,
         status: 'SCHEDULED',
-        scheduledPublishAt: scheduledDateTime.toISOString(),
+        scheduledPublishAt: scheduledDateTime.toISOString(), // This is now correct UTC
         timezone: scheduleData.timezone
       },
       seoAudit: audit,
@@ -299,7 +324,8 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ initialData, onBack, onS
 
         <div className="flex flex-col lg:flex-row gap-8">
           {/* Left Column: Editor */}
-          <div className="flex-1 space-y-6 min-w-0">
+          <div className="flex-1 space-y-6 min-w-0 lg:max-h-[calc(100vh-140px)] lg:overflow-y-auto custom-scrollbar lg:pr-4">
+            {/* Header Card: Title, Slug, Category */}
             <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }}>
               <Card className="p-8 space-y-6">
                 <div className="space-y-4">
@@ -328,7 +354,7 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ initialData, onBack, onS
                         className="w-full h-8 rounded-lg border border-slate-300 bg-white px-3 text-sm focus:ring-2 focus:ring-primary-500"
                         value={blog.categoryId || ''}
                         onChange={(e) => {
-                          const selectedCat = categories.find(c => c.id === e.target.value);
+                          const selectedCat = categories.find(c => c.id?.toString() === e.target.value);
                           setBlog({
                             ...blog,
                             categoryId: e.target.value,
@@ -337,25 +363,24 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ initialData, onBack, onS
                         }}
                       >
                         <option value="" disabled>Select Category</option>
-                        {categories.map(cat => (
-                          <option key={cat.id} value={cat.id}>{cat.name}</option>
-                        ))}
+                        <optgroup label="ChildrenKare">
+                          {categories.filter(cat => cat.type === '1').map(cat => (
+                            <option key={cat.id} value={cat.id}>{cat.name}</option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="EmployeeKare">
+                          {categories.filter(cat => cat.type === '2').map(cat => (
+                            <option key={cat.id} value={cat.id}>{cat.name}</option>
+                          ))}
+                        </optgroup>
                       </select>
                     </div>
                   </div>
                 </div>
-
-                <div className="border-t border-slate-100 pt-6">
-                  <RichEditor
-                    content={blog.body}
-                    onChange={(html) => setBlog({ ...blog, body: html })}
-                    onImageAdd={(img) => setCollectedImages(prev => [...prev, img])}
-                  />
-                </div>
               </Card>
             </motion.div>
 
-            {/* Additional Fields */}
+            {/* Additional Fields: Content & SEO Metadata */}
             <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}>
               <Card>
                 <div className="flex items-center gap-4 mb-4 border-b border-slate-100 pb-2">
@@ -394,16 +419,27 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ initialData, onBack, onS
                     </div>
                   </div>
                 ) : (
-                  <div className="space-y-4">
-                    <div>
-                      <Label>Meta Title</Label>
-                      <Input
-                        value={blog.seoFields.metaTitle}
-                        onChange={(e) => setBlog({ ...blog, seoFields: { ...blog.seoFields, metaTitle: e.target.value } })}
-                      />
+                  <div className="space-y-6">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div>
+                        <Label>Meta Title</Label>
+                        <Input
+                          value={blog.seoFields.metaTitle}
+                          onChange={(e) => setBlog({ ...blog, seoFields: { ...blog.seoFields, metaTitle: e.target.value } })}
+                        />
+                      </div>
+                      <div>
+                        <Label>Canonical URL</Label>
+                        <Input
+                          placeholder="https://..."
+                          value={blog.seoFields.canonicalUrl}
+                          onChange={(e) => setBlog({ ...blog, seoFields: { ...blog.seoFields, canonicalUrl: e.target.value } })}
+                        />
+                      </div>
                     </div>
+
                     <div>
-                      <Label>Meta Description</Label>
+                      <Label>Meta Description ({blog.seoFields.metaDescription.length}/160)</Label>
                       <textarea
                         className="w-full rounded-lg border border-slate-300 p-3 text-sm focus:ring-2 focus:ring-primary-500"
                         rows={3}
@@ -411,34 +447,49 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ initialData, onBack, onS
                         value={blog.seoFields.metaDescription}
                         onChange={(e) => setBlog({ ...blog, seoFields: { ...blog.seoFields, metaDescription: e.target.value } })}
                       />
-                      <div className="text-xs text-right mt-1 text-slate-400">
-                        {blog.seoFields.metaDescription.length} chars
-                      </div>
                     </div>
+
                     <div>
-                      <Label>Keywords</Label>
+                      <Label>Search Keywords (Comma Separated)</Label>
                       <Input
-                        placeholder="primary keyword, secondary..."
+                        placeholder="e.g. toddlers, parenting tips, education"
                         value={blog.seoFields.keywords.join(', ')}
-                        onChange={(e) => setBlog({ ...blog, seoFields: { ...blog.seoFields, keywords: e.target.value.split(',').map(s => s.trim()) } })}
+                        onChange={(e) => setBlog({ ...blog, seoFields: { ...blog.seoFields, keywords: e.target.value.split(',').map(k => k.trim()) } })}
                       />
                     </div>
-                    <div>
-                      <Label>Canonical URL</Label>
-                      <Input
-                        placeholder="https://..."
-                        value={blog.seoFields.canonicalUrl}
-                        onChange={(e) => setBlog({ ...blog, seoFields: { ...blog.seoFields, canonicalUrl: e.target.value } })}
-                      />
+
+                    <div className="space-y-4 border-t border-slate-100 pt-4">
+                      <h4 className="font-bold text-slate-800 text-sm italic">Social Media (Open Graph)</h4>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                        <div className="space-y-2">
+                          <Label>OG Title</Label>
+                          <Input value={blog.seoFields.ogTitle} onChange={(e) => setBlog({ ...blog, seoFields: { ...blog.seoFields, ogTitle: e.target.value } })} />
+                        </div>
+                        <div className="space-y-2">
+                          <Label>OG Description</Label>
+                          <textarea className="w-full text-xs p-2 border rounded" rows={2} value={blog.seoFields.ogDescription} onChange={(e) => setBlog({ ...blog, seoFields: { ...blog.seoFields, ogDescription: e.target.value } })} />
+                        </div>
+                      </div>
                     </div>
                   </div>
                 )}
               </Card>
             </motion.div>
+
+            {/* Rich Text Editor Card (at the end) */}
+            <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.2 }}>
+              <Card className="p-8">
+                <RichEditor
+                  content={blog.body}
+                  onChange={(html) => setBlog({ ...blog, body: html })}
+                  onImageAdd={(img) => setCollectedImages(prev => [...prev, img])}
+                />
+              </Card>
+            </motion.div>
           </div>
 
           {/* Right Column: Sidebar */}
-          <div className="w-full lg:w-80 flex-shrink-0 space-y-6">
+          <div className="w-full lg:w-80 flex-shrink-0 space-y-6 lg:sticky lg:top-40 self-start">
             <div className="space-y-6">
               <SEOCard audit={seoAudit} onRefresh={() => setSeoAudit(calculateSEOScore(blog))} />
 
@@ -471,12 +522,22 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ initialData, onBack, onS
                     onChange={async (e) => {
                       const f = e.target.files?.[0];
                       if (f) {
-                        const url = URL.createObjectURL(f);
-                        setBlog({ ...blog, featuredImage: url });
+                        try {
+                          const url = await api.uploadImage(f);
+                          setBlog({ ...blog, featuredImage: getFullImageUrl(url || null) });
+                        } catch (err) {
+                          console.error('Upload failed', err);
+                          setNotification({ type: 'error', msg: 'Failed to upload featured image' });
+                        }
                       }
                     }}
                   />
                 </div>
+                {blog.featuredImage && (
+                  <div className="mt-4">
+                    <p className="text-[10px] uppercase text-slate-400 font-bold">Image selected</p>
+                  </div>
+                )}
               </Card>
             </div>
           </div>
@@ -526,8 +587,16 @@ export const BlogEditor: React.FC<BlogEditorProps> = ({ initialData, onBack, onS
               value={scheduleData.timezone}
               onChange={(e) => setScheduleData({ ...scheduleData, timezone: e.target.value })}
             >
-              {Intl.supportedValuesOf('timeZone').map(tz => (
-                <option key={tz} value={tz}>{tz}</option>
+              {[
+                { value: 'America/New_York', label: 'Eastern Time (ET)' },
+                { value: 'America/Chicago', label: 'Central Time (CT)' },
+                { value: 'America/Denver', label: 'Mountain Time (MT)' },
+                { value: 'America/Phoenix', label: 'Arizona (MST)' },
+                { value: 'America/Los_Angeles', label: 'Pacific Time (PT)' },
+                { value: 'America/Anchorage', label: 'Alaska Time (AKT)' },
+                { value: 'Pacific/Honolulu', label: 'Hawaii-Aleutian Time (HAT)' }
+              ].map(tz => (
+                <option key={tz.value} value={tz.value}>{tz.label}</option>
               ))}
             </Select>
           </div>

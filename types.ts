@@ -41,6 +41,7 @@ export interface BlogState {
   title: string;
   categoryId?: string;
   category: string;
+  categoryType?: '1' | '2'; // Added for labels
   shortDescription: string;
   slug: string;
   body: string; // HTML
@@ -56,9 +57,9 @@ export interface BlogState {
 export interface Category {
   id?: string;
   name: string;
-  // slug: string;
-  // description: string;
-  // status?: 'active' | 'inactive';
+  type: '1' | '2'; // '1' => ChildrenKare, '2' => EmployeeKare
+  created_at?: string;
+  updated_at?: string;
 }
 
 export interface AuditLogEntry {

@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight, FileText, Clock, CheckCircle, Edit, Calendar
 import { Card, Button, Badge } from './ui/MaterialComponents';
 import { motion, AnimatePresence } from 'framer-motion';
 import { clsx } from 'clsx';
+import { useFilter } from '../context/FilterContext';
 
 interface ContentCalendarProps {
     onEditBlog: (blog: BlogState) => void;
@@ -15,17 +16,19 @@ export const ContentCalendar: React.FC<ContentCalendarProps> = ({ onEditBlog }) 
     const [currentDate, setCurrentDate] = useState(new Date());
     const [blogs, setBlogs] = useState<BlogState[]>([]);
     const [loading, setLoading] = useState(true);
+    const { categoryType } = useFilter();
     const [selectedDate, setSelectedDate] = useState<Date | null>(null);
 
     useEffect(() => {
         loadBlogs();
-    }, []);
+    }, [categoryType]);
 
     const loadBlogs = async () => {
         setLoading(true);
         try {
-            const allBlogs = await api.getAllBlogs();
-            setBlogs(allBlogs);
+            const allData = await api.getAllBlogs();
+            const data = categoryType === 'all' ? allData : allData.filter(b => b.categoryType === categoryType);
+            setBlogs(data);
         } catch (e) {
             console.error(e);
         } finally {
